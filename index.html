@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Cornhole 核价台</title><link rel="manifest" href="manifest.json"><meta name="theme-color" content="#4eb0e6">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="核价台"><link rel="apple-touch-icon" href="icon-192.png">
+<style>body{font:16px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#4eb0e6;margin:0;min-height:100vh;display:grid;place-items:center;color:#10223a}
+.box{background:#fff;padding:22px;border-radius:14px;width:min(340px,88vw)}h1{font-size:20px;margin:0 0 10px}p{margin:8px 0;line-height:1.5;font-size:14px;color:#44546a}
+input,button{font-size:16px;width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid #c8d6e5;margin-top:8px}button{background:#10223a;color:#fff;border:0;font-weight:700}
+.err{color:#c00000}.small{font-size:12px;color:#8494a7;margin-top:14px}a{color:#1d5fa8}</style></head>
+<body><div class="box" id="box"><h1>Cornhole 核价台</h1><p id="msg">正在打开…</p></div>
+<script>
+/* 手机外壳：只做三件事——登录你的 Dropbox、把核价台和数据缓存在手机上、给核价台提供读写 Dropbox 应用文件夹的接口。
+   这个页面本身不含任何成本、价格或客户数据。 */
+const APP_KEY_BUILTIN='';   // 你的 Dropbox App key（不是密码）；留空则第一次打开时在页面上填
+const LS=localStorage,K=s=>'cornhole_shell_'+s,REDIRECT=location.origin+location.pathname;
+const appKey=()=>APP_KEY_BUILTIN||LS.getItem(K('key'))||'';
+const $=id=>document.getElementById(id),show=h=>{$('box').innerHTML='<h1>Cornhole 核价台</h1>'+h};
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+const b64u=buf=>btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+async function login(){const key=appKey();if(!key)return askKey();const v=b64u(crypto.getRandomValues(new Uint8Array(48)));LS.setItem(K('verifier'),v);
+ const ch=b64u(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v)));
+ location.href='https://www.dropbox.com/oauth2/authorize?'+new URLSearchParams({client_id:key,response_type:'code',code_challenge:ch,code_challenge_method:'S256',redirect_uri:REDIRECT,token_access_type:'offline'})}
+async function tokenReq(body){const r=await fetch('https://api.dropboxapi.com/oauth2/token',{method:'POST',body:new URLSearchParams({...body,client_id:appKey()})});const j=await r.json();if(!r.ok)throw Error(j.error_description||j.error||('登录失败 '+r.status));return j}
+let AT=null,ATexp=0;
+async function access(){if(AT&&Date.now()<ATexp-60000)return AT;const rt=LS.getItem(K('refresh'));if(!rt)throw Error('未登录');
+ const j=await tokenReq({grant_type:'refresh_token',refresh_token:rt});AT=j.access_token;ATexp=Date.now()+j.expires_in*1000;return AT}
+const argHdr=o=>JSON.stringify(o).replace(/[\u007f-\uffff]/g,c=>'\\u'+('000'+c.charCodeAt(0).toString(16)).slice(-4));
+/* 给核价台用的接口 */
+window.DBX={
+ async get(path){const r=await fetch('https://content.dropboxapi.com/2/files/download',{method:'POST',headers:{Authorization:'Bearer '+await access(),'Dropbox-API-Arg':argHdr({path})}});
+  if(r.status===409)return null;if(!r.ok)throw Error('Dropbox 读取失败 '+r.status);return await r.text()},
+ async put(path,text){const r=await fetch('https://content.dropboxapi.com/2/files/upload',{method:'POST',headers:{Authorization:'Bearer '+await access(),'Dropbox-API-Arg':argHdr({path,mode:'overwrite',mute:true}),'Content-Type':'application/octet-stream'},body:new TextEncoder().encode(text)});
+  if(!r.ok)throw Error('Dropbox 写入失败 '+r.status);return true},
+ logout(){LS.removeItem(K('refresh'));location.reload()}};
+function askKey(){show(`<p>第一次使用：填上你在 Dropbox 开发者后台建的应用的 App key。</p><input id="k" placeholder="App key" autocapitalize="off" autocomplete="off"><button id="go">下一步：登录 Dropbox</button>`);
+ $('go').onclick=()=>{const v=$('k').value.trim();if(!v)return;LS.setItem(K('key'),v);login()}}
+function start(html){document.open();document.write(html);document.close()}
+async function main(){const q=new URLSearchParams(location.search);
+ if(q.get('code')){try{const j=await tokenReq({grant_type:'authorization_code',code:q.get('code'),code_verifier:LS.getItem(K('verifier'))||'',redirect_uri:REDIRECT});LS.setItem(K('refresh'),j.refresh_token);AT=j.access_token;ATexp=Date.now()+j.expires_in*1000}
+  catch(e){show(`<p class="err">${e.message}</p><button onclick="login()">重新登录</button>`);return}history.replaceState(null,'',REDIRECT)}
+ if(q.get('error')){show(`<p class="err">Dropbox 没有授权：${q.get('error_description')||q.get('error')}</p><button onclick="login()">重新登录</button>`);return}
+ const cached=LS.getItem('cornhole_app_html');
+ if(!LS.getItem(K('refresh'))){if(cached&&!navigator.onLine)return start(cached);
+  show(`<p>手机和电脑各存一份数据，经你自己的 Dropbox 自动同步。第一次要登录 Dropbox 授权一次。</p><button onclick="login()">登录 Dropbox</button><p class="small">只能读写 Dropbox 里“应用/CornholeSync…”这一个文件夹。</p>`);return}
+ let html=cached;
+ try{const t=await Promise.race([DBX.get('/app.html'),new Promise((_,rj)=>setTimeout(()=>rj(Error('超时')),cached?6000:30000))]);
+  if(t&&t!==cached){html=t;try{LS.setItem('cornhole_app_html',t)}catch(e){}}}
+ catch(e){if(!cached){show(`<p class="err">连不上 Dropbox：${e.message}</p><p>第一次打开需要联网，而且电脑上的工作台要至少运行过一次（它会把核价台放进 Dropbox）。</p><button onclick="location.reload()">重试</button><button onclick="DBX.logout()" style="background:#8494a7">退出登录</button>`);return}}
+ if(!html){show(`<p>Dropbox 里还没有核价台。请先在电脑上运行一次新版工作台（启动工作台.bat），等半分钟再打开这里。</p><button onclick="location.reload()">重试</button>`);return}
+ start(html)}
+main();
+</script></body></html>
