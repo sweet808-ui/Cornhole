@@ -33,14 +33,26 @@ window.DBX={
  logout(){LS.removeItem(K('refresh'));location.reload()}};
 function askKey(){show(`<p>第一次使用：填上你在 Dropbox 开发者后台建的应用的 App key。</p><input id="k" placeholder="App key" autocapitalize="off" autocomplete="off"><button id="go">下一步：登录 Dropbox</button>`);
  $('go').onclick=()=>{const v=$('k').value.trim();if(!v)return;LS.setItem(K('key'),v);login()}}
+function loginScreen(err){show(`${err?`<p class="err">${err}</p>`:''}<p>手机和电脑各存一份数据，经你自己的 Dropbox 自动同步。第一次要授权一次，两种办法任选：</p>
+ <p><b>办法一</b>：在这里直接登录 Dropbox。</p><button onclick="login()">登录 Dropbox</button>
+ <p style="margin-top:16px"><b>办法二（手机登不上时用）</b>：在已登录 Dropbox 的电脑上打开本网址并在后面加 <b>?pc</b>，授权后会显示一串“手机登录码”，发到手机上粘贴到这里。</p>
+ <input id="pcode" placeholder="粘贴手机登录码（CH1: 开头）" autocapitalize="off" autocomplete="off" autocorrect="off"><button id="pgo">用登录码进入</button>
+ <p class="small">只能读写 Dropbox 里“应用/CornholeSync…”这一个文件夹。iPhone 上“添加到主屏幕”后，主屏幕图标和 Safari 是分开存的，要在主屏幕版里再授权一次（用办法二最方便）。</p>`);
+ $('pgo').onclick=async()=>{const m=$('pcode').value.trim().match(/^CH1:([^:]+):(.+)$/);if(!m)return loginScreen('登录码不对，应以 CH1: 开头，请整串复制');
+  LS.setItem(K('key'),m[1]);LS.setItem(K('refresh'),m[2]);AT=null;try{await access();location.reload()}catch(e){LS.removeItem(K('refresh'));loginScreen('登录码无效或已作废：'+e.message)}}}
+/* 电脑上生成手机登录码：网址后加 ?pc */
+function pcCode(){const code='CH1:'+appKey()+':'+LS.getItem(K('refresh'));
+ show(`<p>授权成功。把下面这串“手机登录码”发到手机上（比如微信发给自己），在手机核价台的登录页粘贴进去。</p><textarea id="cc" readonly style="width:100%;height:110px;font-size:13px;box-sizing:border-box;border-radius:10px;border:1px solid #c8d6e5;padding:8px">${code}</textarea><button id="cp">复制</button><p class="small">这串码能读写你 Dropbox 里核价台那一个文件夹，手机用完后把聊天里这条删掉。想作废：Dropbox 网页 → 设置 → 已连接的应用 → 移除 CornholeSync，再重新授权。</p>`);
+ $('cp').onclick=()=>{const t=$('cc');t.select();(navigator.clipboard?navigator.clipboard.writeText(code):Promise.reject()).then(()=>$('cp').textContent='已复制',()=>{document.execCommand('copy');$('cp').textContent='已复制'})}}
 function start(html){document.open();document.write(html);document.close()}
-async function main(){const q=new URLSearchParams(location.search);
+async function main(){const q=new URLSearchParams(location.search);if(q.has('pc'))LS.setItem(K('pcmode'),'1');const pcmode=LS.getItem(K('pcmode'))==='1';
  if(q.get('code')){try{const j=await tokenReq({grant_type:'authorization_code',code:q.get('code'),code_verifier:LS.getItem(K('verifier'))||'',redirect_uri:REDIRECT});LS.setItem(K('refresh'),j.refresh_token);AT=j.access_token;ATexp=Date.now()+j.expires_in*1000}
-  catch(e){show(`<p class="err">${e.message}</p><button onclick="login()">重新登录</button>`);return}history.replaceState(null,'',REDIRECT)}
+  catch(e){LS.removeItem(K('pcmode'));loginScreen(e.message);return}history.replaceState(null,'',REDIRECT);if(pcmode){LS.removeItem(K('pcmode'));return pcCode()}}
  if(q.get('error')){show(`<p class="err">Dropbox 没有授权：${q.get('error_description')||q.get('error')}</p><button onclick="login()">重新登录</button>`);return}
+ if(pcmode){if(LS.getItem(K('refresh'))){LS.removeItem(K('pcmode'));return pcCode()}if(!appKey())return askKey();return show(`<p>电脑授权：登录 Dropbox（sweet808 那个账号）并允许，之后会显示手机登录码。</p><button onclick="login()">登录 Dropbox</button>`)}
  const cached=LS.getItem('cornhole_app_html');
  if(!LS.getItem(K('refresh'))){if(cached&&!navigator.onLine)return start(cached);
-  show(`<p>手机和电脑各存一份数据，经你自己的 Dropbox 自动同步。第一次要登录 Dropbox 授权一次。</p><button onclick="login()">登录 Dropbox</button><p class="small">只能读写 Dropbox 里“应用/CornholeSync…”这一个文件夹。</p>`);return}
+  return loginScreen()}
  let html=cached;
  try{const t=await Promise.race([DBX.get('/app.html'),new Promise((_,rj)=>setTimeout(()=>rj(Error('超时')),cached?6000:30000))]);
   if(t&&t!==cached){html=t;try{LS.setItem('cornhole_app_html',t)}catch(e){}}}
